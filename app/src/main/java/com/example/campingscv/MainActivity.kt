@@ -8,95 +8,132 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.isDebugInspectorInfoEnabled
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.InputStream
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        setContent {
+        val db = CampsDatabase.getInstance(this)
+        val dao = db.campDao()
 
+        // Load JSON and insert into database
+        lifecycleScope.launch {
+
+            val camps = getData(resources)
+
+            dao.insertAll(camps)
+        }
+
+        setContent {
+            MaterialTheme {
+                MyApp(dao)
+            }
         }
     }
 }
 
-data class Camping(
-    val id: Int,
-    val signatura: String,
-    val codEstado: String,
-    val estado: String,
-    val codCategoria: String,
-    val categoria: String,
-    val nombre: String,
-    val codProvincia: Int,
-    val provincia: String,
-    val codMunicipio: Int,
-    val municipio: String,
-    val cp: Int,
-    val direccion: String,
-    val codTipoVia: String,
-    val tipoVia: String,
-    val via: String,
-    val numero: String,
-    val email: String,
-    val web: String,
-    val codModalidad: String,
-    val modalidad: String,
-    val numParcelas: Int,
-    val plazasParcela: String,
-    val numBungalows: String,
-    val plazasBungalows: String,
-    val supLibreAcampada: String,
-    val plazasLibreAcampada: String,
-    val plazas: Int,
-    val fechaAlta: String,
-    val fechaBaja: String,
-    val periodo: String,
-    val diasPeriodo: String
-)
-
-@Serializable
-data class CampDetail(val camp: Camping)
-@Serializable
-object CampList
-
-
 @Composable
-fun MyApp() {
+fun MyApp(dao: CampsDao) {
+
     val navController = rememberNavController()
-    val context = LocalContext.current
-    val campings = remember { getData(context.resources) }
+    val campings by dao.getAllItemsStream().collectAsState(initial = emptyList())
 
     NavHost(navController, startDestination = "list") {
+
         composable("list") {
-            CampListScreen(campings = campings, onNavigateToDetail = { campId ->
-                navController.navigate("detail/$campId")
-            })
+            CampListScreen(
+                campings = campings,
+                onNavigateToDetail = { campId ->
+                    navController.navigate("detail/$campId")
+                },
+                onNavigateToFavorites = {
+                    navController.navigate("favorites")
+                }
+            )
         }
+
         composable(
             route = "detail/{campingId}",
             arguments = listOf(navArgument("campingId") { type = NavType.IntType })
         ) { backStackEntry ->
+
             val campingId = backStackEntry.arguments?.getInt("campingId") ?: 0
-            val camp = campings.find { it.id == campingId }
-            camp?.let { CampDetailScreen(camp = it) }
+            val camp = campings.find { it.campID == campingId }
+
+            camp?.let {
+                CampDetailScreen(camp = it, dao = dao)
+            }
+        }
+        composable("favorites") {
+
+            FavoritesScreen(
+                dao = dao,
+                onNavigateToDetail = { campId ->
+                    navController.navigate("detail/$campId")
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun FavoritesScreen(
+    dao: CampsDao,
+    onNavigateToDetail: (Int) -> Unit
+) {
+
+    val favorites by dao.getFavorites().collectAsState(initial = emptyList())
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
+
+        items(favorites) { camping ->
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+                    .clickable { onNavigateToDetail(camping.campID) }
+            ) {
+
+                Column(modifier = Modifier.padding(16.dp)) {
+
+                    Text(
+                        text = camping.nombre,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+
+                    Text("Municipio: ${camping.municipio}")
+                    Text("Provincia: ${camping.provincia}")
+                }
+            }
         }
     }
 }
@@ -108,18 +145,21 @@ fun readJsonFromRaw(resources: Resources, rawResourceId: Int): String {
     return String(bytes, Charsets.UTF_8)
 }
 
-fun getData(resources: Resources): ArrayList<Camping> {
-    val listaCampings = ArrayList<Camping>()
+fun getData(resources: Resources): List<Camps> {
+
+    val listaCampings = mutableListOf<Camps>()
     val rawResourceId = R.raw.data
     val jsonFileContent = readJsonFromRaw(resources, rawResourceId)
+
     val jsonObject = JSONObject(jsonFileContent)
     val jsonArray: JSONArray = jsonObject.getJSONArray("records")
 
     for (i in 0 until jsonArray.length()) {
+
         val record = jsonArray.getJSONArray(i)
 
-        val camping = Camping(
-            id = record.getString(0).toIntOrNull() ?: 0,
+        val camp = Camps(
+            campID = record.getString(0).toIntOrNull() ?: 0,
             signatura = record.getString(1),
             codEstado = record.getString(2),
             estado = record.getString(3),
@@ -153,53 +193,113 @@ fun getData(resources: Resources): ArrayList<Camping> {
             diasPeriodo = record.getString(31)
         )
 
-        listaCampings.add(camping)
+        listaCampings.add(camp)
     }
 
     return listaCampings
 }
 
 @Composable
-fun CampListScreen() {
-    val context = LocalContext.current
-    val campings = remember { getData(context.resources) }
+fun CampListScreen(
+    campings: List<Camps>,
+    onNavigateToDetail: (Int) -> Unit,
+    onNavigateToFavorites: () -> Unit
+) {
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
-        items(campings) { camping ->
+    Scaffold(
 
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp)
-                    .clickable { onNavigateToDetail(camping.id) }
+        floatingActionButton = {
+
+            FloatingActionButton(
+                onClick = { onNavigateToFavorites() }
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Text("★")
+            }
 
-                    Text(
-                        text = camping.nombre,
-                        style = MaterialTheme.typography.titleMedium
-                    )
+        }
 
-                    Text("Municipio: ${camping.municipio}")
-                    Text("Provincia: ${camping.provincia}")
-                    Text("Direccion: ${camping.direccion}")
+    ) { padding ->
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp)
+        ) {
+
+            items(campings) { camping ->
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .clickable { onNavigateToDetail(camping.campID) }
+                ) {
+
+                    Column(modifier = Modifier.padding(16.dp)) {
+
+                        Text(
+                            text = camping.nombre,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+
+                        Text("Municipio: ${camping.municipio}")
+                        Text("Provincia: ${camping.provincia}")
+                        Text("Direccion: ${camping.direccion}")
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CampDetailScreen(camp: Camping) {
+fun CampDetailScreen(
+    camp: Camps,
+    dao: CampsDao
+) {
+    val scope = rememberCoroutineScope()
+
+    // Collect the camp from the DB as state
+    val camps by dao.getAllItemsStream().collectAsState(initial = emptyList())
+    val camp = camps.find { it.campID == camp.campID }
+
+    if (camp == null) {
+        Text("Camp not found")
+        return
+    }
+
     Scaffold(
-        topBar = { SmallTopAppBar(title = { Text(camp.nombre) }) }
+        topBar = {
+            TopAppBar(
+                title = { Text(camp.nombre) }
+            )
+        }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).padding(16.dp)) {
-            Text("Id: ${camp.id}")
+
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+
+            val isFavorite = camp.favorite == 1
+
+            Button(
+                onClick = {
+                    scope.launch {
+                        dao.updateFavorite(camp.campID, if (isFavorite) 0 else 1)
+                    }
+                }
+            ) {
+                Text(if (isFavorite) "Unfavorite" else "Mark as favorite")
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Text("Id: ${camp.campID}")
             Text("Signatura: ${camp.signatura}")
             Text("Codigo Estadio: ${camp.codEstado}")
             Text("Categoria: ${camp.categoria}")
