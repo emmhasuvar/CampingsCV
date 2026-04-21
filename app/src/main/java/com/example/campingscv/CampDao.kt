@@ -12,6 +12,9 @@ interface CampsDao {
     @Query("SELECT * FROM camps")
     fun getAllItemsStream(): Flow<List<Camps>>
 
+    @Query("SELECT COUNT(*) FROM camps")
+    suspend fun getCount(): Int
+
     @Insert
     suspend fun insertcamp(camp: Camps)
 
@@ -26,4 +29,7 @@ interface CampsDao {
 
     @Query("UPDATE camps SET favorite = :favorite WHERE campID = :campId")
     suspend fun updateFavorite(campId: Int, favorite: Int)
+
+    @Query("SELECT * FROM camps WHERE campID = :id")
+    fun getCampById(id: Int): Flow<Camps>
 }
